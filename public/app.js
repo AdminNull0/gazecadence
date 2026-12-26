@@ -41,7 +41,7 @@ const CHAPTERS = [
     subtitle: 'Subtle adjustments beat disruptive pop-ups during deep focus.',
     paragraphs: [
       'Reading comfort is not a medical metric — it is an ergonomic choice. GazeCadence computes a transparent 0–100 Visual Comfort Index relative to your own early-session baseline across stable breathing, pulse, HRV, and blink cadence.',
-      'Hysteresis prevents flickering: three consecutive readings in a new band are required before spacing shifts from Standard (1.65×) to Relaxed (1.85×) or surfaces a gentle 20-20-20 Rest Cue (1.95×).',
+      'EMA smoothing and two-sample hysteresis prevent flickering: two consecutive readings in a new band are required before spacing shifts from Standard (1.65×) to Relaxed (1.85×) or surfaces a gentle 20-20-20 Rest Cue (1.95×).',
       'At any moment, keyboard controls (ArrowDown, ArrowUp, Space) override hands-free navigation immediately. You remain the final authority over pace and comfort.',
     ],
   },

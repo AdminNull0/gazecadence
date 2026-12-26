@@ -48,8 +48,8 @@ test('ComfortAdaptationEngine enforces stability gating, hysteresis, and purge()
   }
   assert.equal(eng.tier, 'standard')
 
-  // Sustained elevated strain readings (needs 3 consecutive samples due to hysteresis)
-  for (let i = 0; i < 3; i++) {
+  // Sustained elevated strain readings (EMA smoothed, needs 3 consecutive samples due to hysteresis)
+  for (let i = 0; i < 6; i++) {
     eng.ingest(
       {
         pulseRate: { value: 92, confidence: 80, stable: true },
@@ -135,4 +135,46 @@ test('ComfortAdaptationEngine detects inhaling/exhaling breathing phase and arms
   const det = new DoubleBlinkDetector()
   det.ingest({ detected: true, timestampMs: 1000, readinessOk: true })
   assert.equal(det.isAwaitingSecondBlink(), true)
+})
+
+test('ComfortAdaptationEngine applies EMA smoothing so single-packet dips do not cause erratic jumps', () => {
+  const eng = new ComfortAdaptationEngine({ hysteresisSamples: 2, emaAlpha: 0.35 })
+
+  // Seed calm baseline (70 bpm, 12/min, 60 ms -> 84 anchor + 8 calm breathing bonus = 92)
+  for (let i = 0; i < 6; i++) {
+    eng.ingest(
+      {
+        pulseRate: { value: 70, confidence: 90, stable: true },
+        breathingRate: { value: 12, confidence: 90, stable: true },
+        hrv: { rmssd: 60, sdnn: 70, confidence: 90, stable: true },
+      },
+      { nowMs: 1000 + i * 2000 }
+    )
+  }
+  assert.equal(eng.comfortIndex, 92)
+  assert.equal(eng.tier, 'standard')
+
+  // Single noisy packet: slightly elevated stable pulse + unstable low-conf rapid breathing
+  eng.ingest(
+    {
+      pulseRate: { value: 76, confidence: 85, stable: true },
+      breathingRate: { value: 24, confidence: 25, stable: false },
+    },
+    { nowMs: 14_000 }
+  )
+  const dipped = eng.comfortIndex
+  assert.ok(dipped >= 72, `Expected EMA-smoothed comfortIndex >= 72, got ${dipped}`)
+  assert.equal(eng.tier, 'standard')
+
+  // Return to calm baseline -> index recovers smoothly upward
+  eng.ingest(
+    {
+      pulseRate: { value: 70, confidence: 90, stable: true },
+      breathingRate: { value: 12, confidence: 90, stable: true },
+      hrv: { rmssd: 60, sdnn: 70, confidence: 90, stable: true },
+    },
+    { nowMs: 16_000 }
+  )
+  assert.ok(eng.comfortIndex > dipped, `Expected recovery > ${dipped}, got ${eng.comfortIndex}`)
+  assert.equal(eng.tier, 'standard')
 })

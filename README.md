@@ -6,7 +6,7 @@
 
 [![SmartSpectra SDK](https://img.shields.io/badge/SmartSpectra_SDK-v3.5.0-1f6b53?style=flat-square)](https://presagetech.com/docs/smartspectra-sdk)
 [![Telemetry](https://img.shields.io/badge/SDK_Telemetry-OFF_(opt--out)-1f6b53?style=flat-square)](#consent-and-data-handling)
-[![Unit Tests](https://img.shields.io/badge/Unit_Tests-4%2F4_Passing-1f6b53?style=flat-square)](#6-verification--quality-baseline)
+[![Unit Tests](https://img.shields.io/badge/Unit_Tests-7%2F7_Passing-1f6b53?style=flat-square)](#6-verification--quality-baseline)
 [![Strict Audits](https://img.shields.io/badge/Strict_Audits-0%2F0%2F0_Findings-b86f24?style=flat-square)](#6-verification--quality-baseline)
 [![License](https://img.shields.io/badge/License-Apache--2.0-6b6258?style=flat-square)](./LICENSE)
 
@@ -26,7 +26,7 @@
 - **SECURITY & PRIVACY SCOPE:** [`SECURITY.md`](./SECURITY.md)
 - **CONSENT & DATA HANDLING:** [Jump to Section 4 ↓](#consent-and-data-handling)
 - **LIVE LOCAL SETUP (REQUIRED FOR SDK):** [Jump to Section 5 ↓](#5-running-locally-judge-setup)
-- **VERIFICATION RESULTS (`4/4` tests, `0/0/0` audits):** [Jump to Section 6 ↓](#6-verification--quality-baseline)
+- **VERIFICATION RESULTS (`7/7` tests, `0/0/0` audits):** [Jump to Section 6 ↓](#6-verification--quality-baseline)
 
 ---
 
@@ -39,8 +39,8 @@ Webcam / Video File  -->  SmartSpectra v3.5.0 (telemetry: OFF)  -->  ValidationC
                                                                                 |
                                     +-------------------------------------------+------------------------------------+
                                     v                                                                                v
-                      DoubleBlinkDetector (220–1100 ms)                                      ComfortAdaptationEngine (0–100)
-                      Hands-free next-chapter turn                                           Standard -> Relaxed -> 20-20-20 Cue
+                      DoubleBlinkDetector (130–1500 ms)                                      ComfortAdaptationEngine (0–100)
+                      All-frame blinkSamples -> next chapter                                 EMA smoothing + 2-sample hysteresis
 ```
 
 **One-minute test:** After reading this page, a judge should say *"GazeCadence fuses live SmartSpectra face, breathing, and cardio streams behind strict quality gating and `enableTelemetry: false` to adapt typography and turn pages hands-free."* A judge should **not** say *"It is a diagnostic stress monitor or a raw-frame cloud recorder."*
@@ -103,7 +103,7 @@ Each layer has explicit ownership boundaries so raw frames, API keys, and unveri
 | Component | Owns | Never Does |
 |---|---|---|
 | **SmartSpectra Engine** (`src/spectra-engine.mjs`) | `@smartspectra/node-sdk@3.5.0`, `enableTelemetry: false`, protobuf decoding, `ValidationCode` hints | Expose `PRESAGE_API_KEY`, request unavailable metrics, fake packets |
-| **Adaptive Engine** (`src/adaptive-engine.mjs`) | `DoubleBlinkDetector`, `ComfortAdaptationEngine`, 3-sample hysteresis, `purge()` | Fire when `readinessOk` is false, react to `stable: false` values |
+| **Adaptive Engine** (`src/adaptive-engine.mjs`) | `DoubleBlinkDetector`, `ComfortAdaptationEngine`, EMA smoothing (`alpha = 0.35`), 2-sample hysteresis, `purge()` | Fire when `readinessOk` is false, react to `stable: false` values |
 | **Loopback Server** (`src/server.mjs`, `src/security.mjs`) | `127.0.0.1` HTTP + SSE, CSRF cookie/header, origin check, CSP headers | Bind to `0.0.0.0`, write video or traces to disk |
 | **Reader UI** (`public/`) | Dynamic OKLCH typography (`1.65→1.95×`), Reading Ruler, consent `<dialog>` | Call `innerHTML`, store keys in browser storage, block manual overrides |
 | **Optional AI Recap** (`src/recap.mjs`) | 3-bullet ergonomic summary via Null AI Gateway | Receive camera frames, waveforms, or PII |
@@ -112,9 +112,9 @@ Each layer has explicit ownership boundaries so raw frames, API keys, and unveri
 
 All three SmartSpectra signal families work together strictly after passing `ValidationCode.kOk` and `stable === true`:
 
-1. **`faceMetrics` (`BLINKING`, `TALKING`, `EXPRESSIONS`):** Rising-edge blinks inside `220–1100 ms` (with a `2200 ms` cooldown) trigger a hands-free **next-chapter advance** and visual confirmation pulse. Blink cadence over a rolling 60-second window flags sustained staring (`< 8 blinks/min`).
-2. **`breathingMetrics` (`BREATHING_RATE`, `CHEST_BREATHING`):** Stable breathing rates deviating upward from the reader's own early-session baseline contribute to the Visual Comfort Index, while `upperTrace` drives the live emerald chest-breathing waveform.
-3. **`cardioMetrics` (`PULSE_RATE`, `HRV`, `ARTERIAL_PRESSURE_TRACE`):** Stable pulse elevation and `rmssd` HRV dips relative to baseline gently shift typography from **Standard Reading** (`1.65×` line-height) to **Relaxed Spacing** (`1.85×`, warm paper tint) or surface a non-blocking **20-20-20 Rest Cue** (`1.95×`).
+1. **`faceMetrics` (`BLINKING`, `TALKING`, `EXPRESSIONS`):** Decodes **every** frame in `decoded.face.blinking` (`blinkSamples`) chronologically; rising-edge blinks inside `130–1500 ms` (with an `1800 ms` cooldown) trigger a hands-free **next-chapter advance** and visual confirmation pulse. Blink cadence over a rolling 60-second window flags sustained staring (`< 9 blinks/min`).
+2. **`breathingMetrics` (`BREATHING_RATE`, `CHEST_BREATHING`):** Stable breathing rates deviating upward from the reader's own early-session baseline contribute to the Visual Comfort Index (with confidence-weighted non-stable breathing protection), while `upperTrace` drives the live emerald chest-breathing waveform and slope-derived **`Inhaling ↑ / Exhaling ↓`** phase readout.
+3. **`cardioMetrics` (`PULSE_RATE`, `HRV`, `ARTERIAL_PRESSURE_TRACE`):** Stable pulse elevation and `rmssd` HRV dips relative to baseline pass through **EMA smoothing (`alpha = 0.35`)** and **2-sample hysteresis** to gently shift typography from **Standard Reading** (`1.65×` line-height) to **Relaxed Spacing** (`1.85×`, warm paper tint) or surface a non-blocking **20-20-20 Rest Cue** (`1.95×`).
 
 ---
 
@@ -152,7 +152,7 @@ Every automated check below passed locally with zero errors or static warnings b
 
 | Verification Gate | Command / Tool | Result |
 |---|---|---|
-| **Unit Tests** | `npm test` (`tests/core.test.mjs`) | **4 / 4 passing** |
+| **Unit Tests** | `npm test` (`tests/core.test.mjs`) | **7 / 7 passing** |
 | **Security Static Audit** | `quick_audit.py --strict` | **0 / 0 / 0 / 0** |
 | **UI & WCAG 2.2 AA Audit** | `ui_audit.py --strict` | **0 / 0 / 0 / 0 / 0** |
 | **Brand & SVG Audit** | `brand_svg_audit.py --strict` | **0 / 0 / 0 / 0 / 0** |
@@ -164,7 +164,7 @@ All UI styles use semantic **OKLCH** custom properties, **CSS Logical Properties
 
 ## 7. Working Now & Roadmap
 
-Currently working and verified in this repository: native **`@smartspectra/node-sdk@3.5.0`** integration with **`enableTelemetry: false`**, camera discovery (`OV02E10` verified on Windows x64), `useFile()` recorded-video support, strict `ValidationCode` + stability gating, `DoubleBlinkDetector`, `ComfortAdaptationEngine` with 3-sample hysteresis, Warm Editorial Paper UI, Reading Ruler, custom plain-text reader, one-click memory purge, and optional anonymized AI recap.
+Currently working and verified in this repository: native **`@smartspectra/node-sdk@3.5.0`** integration with **`enableTelemetry: false`**, camera discovery (`OV02E10` verified on Windows x64), `useFile()` recorded-video support, strict `ValidationCode` + stability gating, all-frame `blinkSamples` decoding, `DoubleBlinkDetector` (`130–1500 ms` window, `1800 ms` cooldown), `ComfortAdaptationEngine` with EMA smoothing (`alpha = 0.35`), confidence-weighted breathing load, and 2-sample hysteresis, live `Inhaling ↑ / Exhaling ↓` breathing phase readout, Warm Editorial Paper UI, Reading Ruler, custom plain-text reader, one-click memory purge, and optional anonymized AI recap.
 
 Planned next steps:
 - **Calibration Wizard:** 20-second guided baseline check for personalized blink-gap and comfort thresholds.

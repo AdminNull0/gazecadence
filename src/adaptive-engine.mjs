@@ -118,12 +118,13 @@ export class DoubleBlinkDetector {
 
 /**
  * Computes a transparent, non-medical Visual Comfort Index (0..100) from stable SmartSpectra
- * readings and adapts reading typography with 3-sample hysteresis.
+ * readings and adapts reading typography with EMA smoothing and 2-sample hysteresis.
  */
 export class ComfortAdaptationEngine {
-  constructor({ hysteresisSamples = 2, maxTracePoints = 180 } = {}) {
+  constructor({ hysteresisSamples = 2, maxTracePoints = 180, emaAlpha = 0.35 } = {}) {
     this.hysteresisSamples = hysteresisSamples
     this.maxTracePoints = maxTracePoints
+    this.emaAlpha = emaAlpha
     this.purge()
   }
 
@@ -134,6 +135,7 @@ export class ComfortAdaptationEngine {
     this._baselineSamples = { pulse: [], breath: [], hrv: [] }
     this._blinkTimestampsMs = []
     this._indexHistory = []
+    this._smoothedScore = null
     this.tier = 'standard'
     this._candidateTier = 'standard'
     this._candidateCount = 0
@@ -258,7 +260,10 @@ export class ComfortAdaptationEngine {
       reading.breathingRate.value > 19 &&
       (reading.breathingRate.stable || (reading.breathingRate.confidence ?? 0) >= 20)
     ) {
-      score -= Math.min(22, 10 + (reading.breathingRate.value - 19) * 2.2)
+      const confWeight = reading.breathingRate.stable
+        ? 1
+        : Math.max(0.4, Math.min(1, (reading.breathingRate.confidence ?? 35) / 80))
+      score -= Math.min(22, (10 + (reading.breathingRate.value - 19) * 2.2) * confWeight)
       contributors += 1
     }
 
@@ -277,7 +282,12 @@ export class ComfortAdaptationEngine {
     }
 
     if (contributors > 0) {
-      const clamped = Math.max(0, Math.min(100, Math.round(score)))
+      const rawClamped = Math.max(0, Math.min(100, score))
+      this._smoothedScore =
+        this._smoothedScore === null
+          ? rawClamped
+          : this._smoothedScore * (1 - this.emaAlpha) + rawClamped * this.emaAlpha
+      const clamped = Math.max(0, Math.min(100, Math.round(this._smoothedScore)))
       this.comfortIndex = clamped
       this._indexHistory.push(clamped)
       if (this._indexHistory.length > 300) this._indexHistory.shift()
@@ -286,10 +296,27 @@ export class ComfortAdaptationEngine {
       const desiredTier =
         clamped < 54 ? 'rest-suggested' : clamped < 72 ? 'relaxed' : 'standard'
 
+      const tierRank = { standard: 0, relaxed: 1, 'rest-suggested': 2 }
+      const curRank = tierRank[this.tier] ?? 0
+      const desiredRank = tierRank[desiredTier] ?? 0
+      const candRank = tierRank[this._candidateTier] ?? 0
+
       if (desiredTier === this.tier) {
         this._candidateTier = desiredTier
         this._candidateCount = 0
       } else if (desiredTier === this._candidateTier) {
+        this._candidateCount += 1
+        if (this._candidateCount >= this.hysteresisSamples) {
+          this.tier = desiredTier
+          this._candidateCount = 0
+          this.tierTransitions += 1
+        }
+      } else if (
+        this._candidateCount > 0 &&
+        ((desiredRank > curRank && candRank > curRank) ||
+          (desiredRank < curRank && candRank < curRank))
+      ) {
+        this._candidateTier = desiredTier
         this._candidateCount += 1
         if (this._candidateCount >= this.hysteresisSamples) {
           this.tier = desiredTier
