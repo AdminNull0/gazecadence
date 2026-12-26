@@ -4,6 +4,7 @@
   <img src="./docs/images/banner-brand.png" alt="GazeCadence — Hands-Free Adaptive Reading and Strain-Aware Accessibility Workspace powered by Presage SmartSpectra SDK v3.5.0" width="880">
 </p>
 
+[![Demo Video](https://img.shields.io/badge/Live_Demo-Watch_on_YouTube-1f6b53?style=flat-square&logo=youtube)](https://youtu.be/BUWJrX1pE84)
 [![SmartSpectra SDK](https://img.shields.io/badge/SmartSpectra_SDK-v3.5.0-1f6b53?style=flat-square)](https://presagetech.com/docs/smartspectra-sdk)
 [![Telemetry](https://img.shields.io/badge/SDK_Telemetry-OFF_(opt--out)-1f6b53?style=flat-square)](#consent-and-data-handling)
 [![Unit Tests](https://img.shields.io/badge/Unit_Tests-7%2F7_Passing-1f6b53?style=flat-square)](#6-verification--quality-baseline)
@@ -21,6 +22,7 @@
 
 ## 🔗 Fast Links
 
+- **LIVE DEMO VIDEO (70s, 1080p, real webcam signals):** [Watch on YouTube — `youtu.be/BUWJrX1pE84`](https://youtu.be/BUWJrX1pE84)
 - **PRIZE CATEGORIES:** Best Accessibility or Wellbeing Use · Best Overall Human-Sensing App
 - **FOR AI AGENTS & CODE REVIEWERS:** [`AGENTS.md`](./AGENTS.md)
 - **SECURITY & PRIVACY SCOPE:** [`SECURITY.md`](./SECURITY.md)
@@ -48,6 +50,8 @@ Webcam / Video File  -->  SmartSpectra v3.5.0 (telemetry: OFF)  -->  ValidationC
 ---
 
 ## 2. Interface Walkthrough — Real Product Captures
+
+> **Watch the 70-second live webcam demo:** [GazeCadence on YouTube (`youtu.be/BUWJrX1pE84`)](https://youtu.be/BUWJrX1pE84) — real SmartSpectra SDK v3.5.0 pulse, HRV, breathing phase (`Inhaling ↑ / Exhaling ↓`), live `1.65× → 1.85×` spacing adaptation, and two hands-free double-blink chapter turns.
 
 Every screenshot below is a live Playwright capture from the production loopback server (`127.0.0.1:3480`) running with `@smartspectra/node-sdk@3.5.0` connected on Windows x64 — detecting the laptop's real **`OV02E10`** camera natively with zero mock vitals injected.
 
