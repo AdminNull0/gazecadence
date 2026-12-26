@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="GazeCadence mark">
+  <title>GazeCadence</title>
+  <style>
+    .bg { fill: #f4efe6; stroke: #d7cec0; }
+    .iris { stroke: #1f6b53; }
+    .pupil { fill: #1f6b53; }
+    .wave { stroke: #b86f24; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1f1b17; stroke: #40372f; }
+      .iris { stroke: #63c39f; }
+      .pupil { fill: #63c39f; }
+      .wave { stroke: #e3a252; }
+    }
+  </style>
+  <rect class="bg" x="3" y="3" width="58" height="58" rx="14" stroke-width="2"/>
+  <path class="iris" d="M12 31 C19 20, 45 20, 52 31 C45 42, 19 42, 12 31 Z" fill="none" stroke-width="3" stroke-linejoin="round"/>
+  <circle class="pupil" cx="32" cy="31" r="6"/>
+  <path class="wave" d="M16 49 Q24 44, 32 49 T48 49" fill="none" stroke-width="3" stroke-linecap="round"/>
+</svg>

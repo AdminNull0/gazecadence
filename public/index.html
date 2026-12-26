@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GazeCadence — Hands-Free Adaptive Reading Workspace</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <!-- Left Navigation & Privacy Rail -->
+    <aside class="rail-left" aria-label="Reading chapters and camera controls">
+      <header class="brand">
+        <img class="brand-mark" src="/favicon.svg" alt="GazeCadence logo" width="32" height="32">
+        <div class="brand-copy">
+          <strong class="brand-name">GazeCadence</strong>
+          <span class="brand-tag">SmartSpectra v3.5.0</span>
+        </div>
+      </header>
+
+      <nav class="chapters" aria-label="Chapters">
+        <p class="section-label">Reading Chapters</p>
+        <ol id="chapter-list" class="chapter-list"></ol>
+      </nav>
+
+      <section class="control-group" aria-label="Session source and privacy">
+        <p class="section-label">Camera Source</p>
+        <label class="field-label" for="camera-select">Detected Camera</label>
+        <select id="camera-select" class="select-field"></select>
+
+        <div class="privacy-card">
+          <div class="privacy-row">
+            <span class="dot dot-ok" aria-hidden="true"></span>
+            <span class="privacy-title">SDK Telemetry: OFF</span>
+          </div>
+          <p class="privacy-note">
+            No video or frames are recorded or saved to disk. Non-medical reading-comfort ergonomics only.
+          </p>
+        </div>
+
+        <button id="btn-consent-open" type="button" class="btn btn-secondary">
+          Review Camera Consent
+        </button>
+      </section>
+    </aside>
+
+    <!-- Center Adaptive Reader Stage -->
+    <main class="reader-stage">
+      <div class="topbar">
+        <div class="topbar-meta">
+          <span id="tier-pill" class="tier-pill tier-standard">Standard Reading</span>
+          <span id="blink-ring" class="blink-badge" aria-live="polite">Double-Blink: Ready</span>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-handsfree" type="button" class="btn btn-toggle" aria-pressed="true">
+            Hands-Free: ON
+          </button>
+          <button id="btn-focus-line" type="button" class="btn btn-toggle" aria-pressed="false">
+            Reading Ruler
+          </button>
+          <button id="btn-start-stop" type="button" class="btn btn-primary">
+            Start Live Session
+          </button>
+        </div>
+      </div>
+
+      <div id="rest-banner" class="rest-banner" hidden role="status" aria-live="polite">
+        <strong>20-20-20 Rest Cue:</strong> Consider glancing 20 feet away for 20 seconds when ready. Your place is held.
+      </div>
+
+      <article id="reader-article" class="reader-article" aria-live="off">
+        <div class="article-header">
+          <span id="article-kicker" class="article-kicker">01 · ACCESSIBLE ERGONOMICS</span>
+          <h1 id="article-title" class="article-title">Reading Without Friction</h1>
+          <p id="article-subtitle" class="article-subtitle"></p>
+        </div>
+        <div id="article-body" class="article-body"></div>
+        <footer class="article-footer">
+          <button id="btn-prev" type="button" class="btn btn-secondary">Previous Chapter</button>
+          <span id="chapter-progress" class="chapter-progress">Chapter 1 of 5</span>
+          <button id="btn-next" type="button" class="btn btn-primary">Next Chapter</button>
+        </footer>
+      </article>
+
+      <details class="custom-reader">
+        <summary class="custom-summary">Load Your Own Plain-Text Reading Passage</summary>
+        <div class="custom-body">
+          <label class="field-label" for="custom-text">Paste text (stays in browser memory only)</label>
+          <textarea id="custom-text" class="textarea-field" rows="4" placeholder="Paste any article or notes to read with adaptive spacing and hands-free blink navigation…"></textarea>
+          <div class="custom-actions">
+            <button id="btn-load-custom" type="button" class="btn btn-secondary">Display in Reader</button>
+          </div>
+        </div>
+      </details>
+    </main>
+
+    <!-- Right Signal Readiness & Comfort Rail -->
+    <aside class="rail-right" aria-label="Live SmartSpectra signals and comfort metrics">
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Signal Readiness</h2>
+          <span id="session-status-badge" class="status-chip">IDLE</span>
+        </div>
+        <p id="readiness-hint" class="readiness-hint">
+          Grant camera consent and start a session to begin live sensing.
+        </p>
+        <p id="sdk-error-banner" class="error-note" hidden role="alert"></p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Visual Comfort Index</h2>
+          <span id="comfort-value" class="kpi-hero">—</span>
+        </div>
+        <div class="meter-track" aria-hidden="true">
+          <div id="comfort-meter" class="meter-fill"></div>
+        </div>
+        <p id="comfort-suggestion" class="panel-note">
+          Updates strictly from stable SmartSpectra readings. Never a medical assessment.
+        </p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Live Human Signals</h2>
+          <span class="mini-label">Presage SDK</span>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-cell">
+            <span class="kpi-label">Pulse Rate</span>
+            <strong id="kpi-pulse" class="kpi-num">—</strong>
+            <span id="stab-pulse" class="stab-tag">awaiting</span>
+          </div>
+          <div class="kpi-cell">
+            <span class="kpi-label">Breathing</span>
+            <strong id="kpi-breath" class="kpi-num">—</strong>
+            <span id="stab-breath" class="stab-tag">awaiting</span>
+          </div>
+          <div class="kpi-cell">
+            <span class="kpi-label">HRV (RMSSD)</span>
+            <strong id="kpi-hrv" class="kpi-num">—</strong>
+            <span id="stab-hrv" class="stab-tag">awaiting</span>
+          </div>
+          <div class="kpi-cell">
+            <span class="kpi-label">Blink Cadence</span>
+            <strong id="kpi-blink" class="kpi-num">—</strong>
+            <span id="stab-blink" class="stab-tag">0 turns</span>
+          </div>
+        </div>
+
+        <div class="wave-block">
+          <div class="wave-head">
+            <span>Chest Breathing Trace</span>
+            <span id="expr-label" class="mini-label">—</span>
+          </div>
+          <svg class="sparkline" viewBox="0 0 260 56" role="img" aria-label="Live breathing waveform">
+            <polyline id="wave-breath" class="spark-line spark-breath" points="" />
+          </svg>
+        </div>
+
+        <div class="wave-block">
+          <div class="wave-head">
+            <span>Relative Arterial Pulse Trace</span>
+            <span id="talk-label" class="mini-label">—</span>
+          </div>
+          <svg class="sparkline" viewBox="0 0 260 56" role="img" aria-label="Live arterial pulse waveform">
+            <polyline id="wave-pulse" class="spark-line spark-pulse" points="" />
+          </svg>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Session Recap (AI)</h2>
+          <button id="btn-recap" type="button" class="btn btn-mini">Summarize</button>
+        </div>
+        <ul id="recap-list" class="recap-list">
+          <li>Anonymized ergonomic totals only — zero frames or PII sent.</li>
+        </ul>
+      </section>
+
+      <section class="panel panel-actions">
+        <button id="btn-purge" type="button" class="btn btn-danger">
+          Stop Camera &amp; Purge Session
+        </button>
+      </section>
+    </aside>
+  </div>
+
+  <!-- Explicit Camera Consent Gate (Native Dialog) -->
+  <dialog id="consent-dialog" class="consent-dialog" aria-labelledby="consent-title">
+    <form method="dialog" class="consent-form">
+      <p class="article-kicker">EXPLICIT CONSENT GATE</p>
+      <h2 id="consent-title" class="consent-title">Enable Live Camera Sensing?</h2>
+      <p class="consent-text">
+        GazeCadence uses your camera strictly while a session is active via the official
+        <strong>Presage SmartSpectra SDK v3.5.0</strong> to detect blink timing, breathing rhythm,
+        and relative pulse variability for hands-free reading comfort.
+      </p>
+      <ul class="consent-list">
+        <li><strong>SDK telemetry is disabled</strong> (<code>enableTelemetry: false</code>).</li>
+        <li><strong>No video or frames are saved</strong> to disk or local storage.</li>
+        <li><strong>Online auth required:</strong> SmartSpectra authenticates measurement sessions with Presage servers using your local API key.</li>
+        <li><strong>Non-medical tool:</strong> Not designed for diagnosis, treatment, or clinical decisions.</li>
+      </ul>
+      <div class="consent-actions">
+        <button id="btn-consent-decline" value="decline" type="submit" class="btn btn-secondary">
+          Not Now
+        </button>
+        <button id="btn-consent-accept" value="accept" type="submit" class="btn btn-primary">
+          I Consent — Enable Camera
+        </button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
