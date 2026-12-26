@@ -375,6 +375,12 @@
     transition: transform 180ms ease, opacity 180ms ease;
   }
 
+  .blink-badge.blink-arming {
+    background-color: var(--signal-warm-soft);
+    color: var(--signal-warm);
+    border-color: var(--signal-warm);
+  }
+
   .blink-badge.blink-flash {
     transform: scale(1.04);
     background-color: var(--accent-soft);

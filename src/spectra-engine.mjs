@@ -50,12 +50,25 @@ export const STATUS_LABELS = Object.freeze({
 })
 
 const EXPRESSION_LABELS = Object.freeze({
-  0: 'Neutral',
-  1: 'Smile',
-  2: 'Surprise',
-  3: 'Frown',
-  4: 'Brow Furrow',
+  0: 'Unspecified',
+  1: 'Angry',
+  2: 'Contempt',
+  3: 'Disgust',
+  4: 'Fear',
+  5: 'Happy',
+  6: 'Neutral',
+  7: 'Sad',
+  8: 'Surprise',
 })
+
+function toMs(ts, fallbackMs = null) {
+  if (ts === null || ts === undefined) return fallbackMs
+  const n = typeof ts === 'object' && typeof ts.toNumber === 'function' ? ts.toNumber() : Number(ts)
+  if (!Number.isFinite(n) || n <= 0) return fallbackMs
+  if (n > 1e12) return Math.round(n / 1000)
+  if (n > 1e9) return Math.round(n)
+  return fallbackMs
+}
 
 export function buildSdkOptions(apiKey) {
   if (!apiKey || typeof apiKey !== 'string' || apiKey.trim().length < 16) {
@@ -127,13 +140,18 @@ export function extractSignalSummary(decoded) {
     blinking: lastBlink
       ? { detected: Boolean(lastBlink.detected), stable: Boolean(lastBlink.stable) }
       : null,
+    blinkSamples: blinkArr.map((b) => ({
+      detected: Boolean(b.detected),
+      stable: Boolean(b.stable),
+      timestampMs: toMs(b.timestamp, null),
+    })),
     talking: lastTalk
       ? { detected: Boolean(lastTalk.detected), stable: Boolean(lastTalk.stable) }
       : null,
     topExpression,
     waveforms: {
-      breathing: upperTrace.slice(-12).map((p) => p.value).filter(Number.isFinite),
-      pressure: pressureArr.slice(-12).map((p) => p.value).filter(Number.isFinite),
+      breathing: upperTrace.slice(-48).map((p) => p.value).filter(Number.isFinite),
+      pressure: pressureArr.slice(-48).map((p) => p.value).filter(Number.isFinite),
     },
   }
 }
@@ -154,6 +172,9 @@ export class SpectraController extends EventEmitter {
     this.consentGranted = false
     this.activeSource = null
     this.lastError = null
+    this._lastOkAtMs = 0
+    this._lastBlinkSampleMs = 0
+    this._transitionLock = Promise.resolve()
     this.blinkDetector = new DoubleBlinkDetector()
     this.comfortEngine = new ComfortAdaptationEngine()
   }
@@ -194,120 +215,156 @@ export class SpectraController extends EventEmitter {
       lastError: this.lastError,
       totalBlinks: this.blinkDetector.totalBlinks,
       totalDoubleBlinks: this.blinkDetector.totalDoubleBlinks,
+      lastBlinkAtMs: this.blinkDetector.lastBlinkAtMs,
+      awaitingSecondBlink: this.blinkDetector.isAwaitingSecondBlink(Date.now()),
       ...snap,
     }
   }
 
   async start({ cameraId = null, videoFile = null } = {}) {
-    if (!this.consentGranted) {
-      throw Object.assign(new Error('Explicit camera consent is required before starting.'), { status: 403 })
-    }
-    const options = buildSdkOptions(this.apiKey)
-
-    if (this.sdk) {
-      await this.stop()
-    }
-
-    this.lastError = null
-    this.status = 'starting'
-    this.emit('state', this.getState())
-
-    const sdk = new SmartSpectraSDK(options)
-    this.sdk = sdk
-
-    sdk.on('processingStatus', (code) => {
-      this.status = STATUS_LABELS[code] || 'unknown'
-      this.emit('state', this.getState())
-    })
-
-    sdk.on('validationStatus', (code, _ts, sdkHint) => {
-      const ok = code === ValidationCode.kOk
-      this.validation = {
-        code,
-        ok,
-        hint: sdkHint || VALIDATION_HINTS[code] || 'Adjust framing for clear signal quality.',
+    const run = async () => {
+      if (!this.consentGranted) {
+        throw Object.assign(new Error('Explicit camera consent is required before starting.'), { status: 403 })
       }
-      this.emit('state', this.getState())
-    })
+      const options = buildSdkOptions(this.apiKey)
 
-    sdk.on('metrics', (buf, timestampUs) => {
-      let decoded
-      try {
-        decoded = decodeMetrics(buf)
-      } catch {
-        return
+      if (this.sdk) {
+        await this._stopUnlocked()
       }
-      const summary = extractSignalSummary(decoded)
-      this.comfortEngine.pushWaveforms(summary.waveforms)
 
-      const nowMs = timestampUs > 0 ? Math.round(timestampUs / 1000) : Date.now()
-      const blinkResult = this.blinkDetector.ingest({
-        detected: summary.blinking?.detected ?? false,
-        timestampMs: nowMs,
-        readinessOk: this.validation.ok,
-        enabled: this.handsFreeEnabled,
+      this.lastError = null
+      this._lastBlinkSampleMs = 0
+      this._lastOkAtMs = 0
+      this.status = 'starting'
+      this.emit('state', this.getState())
+
+      const sdk = new SmartSpectraSDK(options)
+      this.sdk = sdk
+
+      sdk.on('processingStatus', (code) => {
+        if (this.sdk !== sdk) return
+        this.status = STATUS_LABELS[code] || 'unknown'
+        this.emit('state', this.getState())
       })
 
-      this.comfortEngine.ingest(summary, { nowMs, blinkEdge: blinkResult.blinkEdge })
-      if (blinkResult.triggered) {
-        this.emit('action', { type: 'advance', gapMs: blinkResult.gapMs, at: Date.now() })
-      }
-      this.emit('state', this.getState())
-    })
+      sdk.on('validationStatus', (code, _ts, sdkHint) => {
+        if (this.sdk !== sdk) return
+        const ok = code === ValidationCode.kOk
+        if (ok) this._lastOkAtMs = Date.now()
+        this.validation = {
+          code,
+          ok,
+          hint: sdkHint || VALIDATION_HINTS[code] || 'Adjust framing for clear signal quality.',
+        }
+        this.emit('state', this.getState())
+      })
 
-    sdk.on('error', (code, message, retryable) => {
-      this.lastError = { code, message: String(message || 'SDK error'), retryable: Boolean(retryable) }
-      this.status = 'error'
-      this.emit('state', this.getState())
-    })
+      sdk.on('metrics', (buf, timestampUs) => {
+        if (this.sdk !== sdk) return
+        let decoded
+        try {
+          decoded = decodeMetrics(buf)
+        } catch {
+          return
+        }
+        const summary = extractSignalSummary(decoded)
+        this.comfortEngine.pushWaveforms(summary.waveforms)
 
-    if (videoFile) {
-      if (!this.recordingsDir) {
-        throw Object.assign(new Error('Recorded-file input is not enabled on this server.'), { status: 400 })
+        const nowMs = toMs(timestampUs, Date.now())
+        const samples = summary.blinkSamples || []
+        let anyBlinkEdge = false
+        for (let i = 0; i < samples.length; i++) {
+          const sample = samples[i]
+          const sampleTs =
+            sample.timestampMs !== null
+              ? sample.timestampMs
+              : nowMs - (samples.length - 1 - i) * 33
+          if (sampleTs <= this._lastBlinkSampleMs) continue
+          this._lastBlinkSampleMs = sampleTs
+
+          const recentlyReady =
+            this.validation.ok || (Date.now() - this._lastOkAtMs <= 2000 && sample.stable)
+          const blinkResult = this.blinkDetector.ingest({
+            detected: sample.detected,
+            timestampMs: sampleTs,
+            readinessOk: recentlyReady,
+            enabled: this.handsFreeEnabled,
+          })
+          if (blinkResult.blinkEdge) anyBlinkEdge = true
+          if (blinkResult.triggered) {
+            this.emit('action', { type: 'advance', gapMs: blinkResult.gapMs, at: Date.now() })
+          }
+        }
+
+        this.comfortEngine.ingest(summary, { nowMs, blinkEdge: anyBlinkEdge })
+        this.emit('state', this.getState())
+      })
+
+      sdk.on('error', (code, message, retryable) => {
+        if (this.sdk !== sdk) return
+        // Ignore late state-transition noise while stopping
+        if (this.status === 'stopping' || this.status === 'idle') return
+        this.lastError = { code, message: String(message || 'SDK error'), retryable: Boolean(retryable) }
+        this.status = 'error'
+        this.emit('state', this.getState())
+      })
+
+      if (videoFile) {
+        if (!this.recordingsDir) {
+          throw Object.assign(new Error('Recorded-file input is not enabled on this server.'), { status: 400 })
+        }
+        const resolved = path.resolve(this.recordingsDir, path.basename(String(videoFile)))
+        if (!resolved.startsWith(this.recordingsDir + path.sep) || !existsSync(resolved)) {
+          throw Object.assign(new Error('Recording file not found inside recordings directory.'), { status: 404 })
+        }
+        sdk.useFile(resolved)
+        this.activeSource = { kind: 'file', label: path.basename(resolved) }
+      } else if (cameraId) {
+        const cameras = SpectraController.listCameras()
+        const match = cameras.find((c) => c.id === cameraId)
+        if (!match) {
+          throw Object.assign(new Error('Selected camera not found.'), { status: 400 })
+        }
+        sdk.useCamera(CameraSelection.byId(match.id), { width: 1280, height: 720, fps: 30 })
+        this.activeSource = { kind: 'camera', label: match.name || 'Selected Camera' }
+      } else {
+        sdk.useCamera(CameraSelection.default, { width: 1280, height: 720, fps: 30 })
+        this.activeSource = { kind: 'camera', label: 'Default Camera' }
       }
-      const resolved = path.resolve(this.recordingsDir, path.basename(String(videoFile)))
-      if (!resolved.startsWith(this.recordingsDir + path.sep) || !existsSync(resolved)) {
-        throw Object.assign(new Error('Recording file not found inside recordings directory.'), { status: 404 })
+
+      try {
+        sdk.start()
+      } catch (err) {
+        this.lastError = { code: err?.code ?? -1, message: err?.message || 'Failed to start SmartSpectra SDK.', retryable: Boolean(err?.retryable) }
+        this.status = 'error'
+        sdk.removeAllListeners()
+        await sdk.destroy().catch(() => {})
+        this.sdk = null
+        this.emit('state', this.getState())
+        throw err
       }
-      sdk.useFile(resolved)
-      this.activeSource = { kind: 'file', label: path.basename(resolved) }
-    } else if (cameraId) {
-      const cameras = SpectraController.listCameras()
-      const match = cameras.find((c) => c.id === cameraId)
-      if (!match) {
-        throw Object.assign(new Error('Selected camera not found.'), { status: 400 })
-      }
-      sdk.useCamera(CameraSelection.byId(match.id), { width: 1280, height: 720, fps: 30 })
-      this.activeSource = { kind: 'camera', label: match.name || 'Selected Camera' }
-    } else {
-      sdk.useCamera(CameraSelection.default, { width: 1280, height: 720, fps: 30 })
-      this.activeSource = { kind: 'camera', label: 'Default Camera' }
+
+      this.emit('state', this.getState())
+      return this.getState()
     }
-
-    try {
-      sdk.start()
-    } catch (err) {
-      this.lastError = { code: err?.code ?? -1, message: err?.message || 'Failed to start SmartSpectra SDK.', retryable: Boolean(err?.retryable) }
-      this.status = 'error'
-      await sdk.destroy().catch(() => {})
-      this.sdk = null
-      this.emit('state', this.getState())
-      throw err
-    }
-
-    this.emit('state', this.getState())
-    return this.getState()
+    const next = this._transitionLock.then(run, run)
+    this._transitionLock = next.catch(() => {})
+    return next
   }
 
-  async stop() {
+  async _stopUnlocked() {
+    this.status = 'stopping'
     if (this.sdk) {
       const current = this.sdk
       this.sdk = null
+      current.removeAllListeners()
       await current.stopAsync().catch(() => {})
       await current.destroy().catch(() => {})
     }
     this.status = 'idle'
     this.activeSource = null
+    this.lastError = null
+    this._lastBlinkSampleMs = 0
     this.validation = {
       code: null,
       ok: false,
@@ -315,6 +372,12 @@ export class SpectraController extends EventEmitter {
     }
     this.emit('state', this.getState())
     return this.getState()
+  }
+
+  async stop() {
+    const next = this._transitionLock.then(() => this._stopUnlocked(), () => this._stopUnlocked())
+    this._transitionLock = next.catch(() => {})
+    return next
   }
 
   async purge() {

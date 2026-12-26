@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ComfortAdaptationEngine, DoubleBlinkDetector } from '../src/adaptive-engine.mjs'
-import { buildSdkOptions, REQUESTED_METRICS } from '../src/spectra-engine.mjs'
+import { buildSdkOptions, extractSignalSummary, REQUESTED_METRICS } from '../src/spectra-engine.mjs'
 import { checkRateLimit, createCsrfSecret, safeTokenEquals, isAllowedOrigin } from '../src/security.mjs'
 
 test('DoubleBlinkDetector fires only on valid double-blink when ready and respects cooldown', () => {
@@ -91,4 +91,48 @@ test('security helpers enforce timing-safe CSRF, loopback origin, and rate limit
   assert.equal(checkRateLimit('unit-test-rl', 2), true)
   assert.equal(checkRateLimit('unit-test-rl', 2), true)
   assert.equal(checkRateLimit('unit-test-rl', 2), false)
+})
+
+test('extractSignalSummary decodes every blink frame and maps ExpressionType enum accurately', () => {
+  const summary = extractSignalSummary({
+    face: {
+      blinking: [
+        { detected: false, stable: true, timestamp: 1_700_000_000_000_000 },
+        { detected: true, stable: true, timestamp: 1_700_000_000_100_000 },
+        { detected: false, stable: true, timestamp: 1_700_000_000_250_000 },
+        { detected: true, stable: true, timestamp: 1_700_000_000_550_000 },
+        { detected: false, stable: true, timestamp: 1_700_000_000_700_000 },
+      ],
+      expression: [
+        { stable: true, scores: [{ type: 7, confidence: 62 }, { type: 6, confidence: 38 }] },
+      ],
+    },
+    breathing: { upperTrace: [{ value: 1 }, { value: 2 }, { value: 3 }] },
+    cardio: { arterialPressureTrace: [{ value: 10 }, { value: 12 }] },
+  })
+  assert.equal(summary.blinkSamples.length, 5)
+  assert.equal(summary.topExpression.label, 'Sad')
+  assert.equal(summary.waveforms.breathing.length, 3)
+
+  // Replay all 5 frames through DoubleBlinkDetector -> must fire even though last frame is false!
+  const det = new DoubleBlinkDetector()
+  let fired = 0
+  for (const s of summary.blinkSamples) {
+    const r = det.ingest({ detected: s.detected, timestampMs: s.timestampMs, readinessOk: true })
+    if (r.triggered) fired += 1
+  }
+  assert.equal(fired, 1)
+  assert.equal(det.totalBlinks, 2)
+})
+
+test('ComfortAdaptationEngine detects inhaling/exhaling breathing phase and arms blink badge', () => {
+  const eng = new ComfortAdaptationEngine()
+  eng.pushWaveforms({ breathing: [0, 0.1, 0.25, 0.45, 0.7, 1.0] })
+  assert.equal(eng.getBreathingPhase(), 'Inhaling')
+  eng.pushWaveforms({ breathing: [0.9, 0.7, 0.45, 0.2, 0.05, 0.0] })
+  assert.equal(eng.getBreathingPhase(), 'Exhaling')
+
+  const det = new DoubleBlinkDetector()
+  det.ingest({ detected: true, timestampMs: 1000, readinessOk: true })
+  assert.equal(det.isAwaitingSecondBlink(), true)
 })

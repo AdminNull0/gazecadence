@@ -36,9 +36,9 @@ export const COMFORT_TIERS = Object.freeze({
  */
 export class DoubleBlinkDetector {
   constructor({
-    minGapMs = 220,
-    maxGapMs = 1100,
-    cooldownMs = 2200,
+    minGapMs = 130,
+    maxGapMs = 1500,
+    cooldownMs = 1800,
   } = {}) {
     this.minGapMs = minGapMs
     this.maxGapMs = maxGapMs
@@ -49,9 +49,16 @@ export class DoubleBlinkDetector {
   reset() {
     this._prevDetected = false
     this._firstBlinkAtMs = null
+    this._firstBlinkWallMs = 0
     this._lastTriggerAtMs = -Infinity
+    this.lastBlinkAtMs = null
     this.totalBlinks = 0
     this.totalDoubleBlinks = 0
+  }
+
+  isAwaitingSecondBlink(nowWallMs = Date.now()) {
+    if (this._firstBlinkAtMs === null || this._firstBlinkWallMs <= 0) return false
+    return nowWallMs - this._firstBlinkWallMs <= this.maxGapMs
   }
 
   /**
@@ -80,6 +87,7 @@ export class DoubleBlinkDetector {
     }
 
     this.totalBlinks += 1
+    this.lastBlinkAtMs = timestampMs
 
     if (timestampMs - this._lastTriggerAtMs < this.cooldownMs) {
       this._firstBlinkAtMs = null
@@ -88,12 +96,14 @@ export class DoubleBlinkDetector {
 
     if (this._firstBlinkAtMs === null) {
       this._firstBlinkAtMs = timestampMs
+      this._firstBlinkWallMs = Date.now()
       return { triggered: false, blinkEdge: true, gapMs: null }
     }
 
     const gapMs = timestampMs - this._firstBlinkAtMs
     if (gapMs >= this.minGapMs && gapMs <= this.maxGapMs) {
       this._firstBlinkAtMs = null
+      this._firstBlinkWallMs = 0
       this._lastTriggerAtMs = timestampMs
       this.totalDoubleBlinks += 1
       return { triggered: true, blinkEdge: true, gapMs }
@@ -101,6 +111,7 @@ export class DoubleBlinkDetector {
 
     // Outside window: treat this blink as the start of a fresh candidate pair.
     this._firstBlinkAtMs = timestampMs
+    this._firstBlinkWallMs = Date.now()
     return { triggered: false, blinkEdge: true, gapMs }
   }
 }
@@ -110,7 +121,7 @@ export class DoubleBlinkDetector {
  * readings and adapts reading typography with 3-sample hysteresis.
  */
 export class ComfortAdaptationEngine {
-  constructor({ hysteresisSamples = 3, maxTracePoints = 180 } = {}) {
+  constructor({ hysteresisSamples = 2, maxTracePoints = 180 } = {}) {
     this.hysteresisSamples = hysteresisSamples
     this.maxTracePoints = maxTracePoints
     this.purge()
@@ -231,7 +242,7 @@ export class ComfortAdaptationEngine {
 
     if (reading.pulseRate?.stable && this.baselinePulse !== null && this.baselinePulse > 0) {
       const deltaPct = ((reading.pulseRate.value - this.baselinePulse) / this.baselinePulse) * 100
-      if (deltaPct > 4) score -= Math.min(28, (deltaPct - 4) * 1.8)
+      if (deltaPct > 3) score -= Math.min(28, (deltaPct - 3) * 1.9)
       else if (deltaPct < -2) score += Math.min(8, Math.abs(deltaPct))
       contributors += 1
     }
@@ -241,18 +252,26 @@ export class ComfortAdaptationEngine {
       if (deltaPct > 8) score -= Math.min(24, (deltaPct - 8) * 1.1)
       else if (reading.breathingRate.value <= 12 && reading.breathingRate.value >= 5) score += 8
       contributors += 1
+    } else if (
+      reading.breathingRate &&
+      Number.isFinite(reading.breathingRate.value) &&
+      reading.breathingRate.value > 19 &&
+      (reading.breathingRate.stable || (reading.breathingRate.confidence ?? 0) >= 20)
+    ) {
+      score -= Math.min(22, 10 + (reading.breathingRate.value - 19) * 2.2)
+      contributors += 1
     }
 
     if (reading.hrv?.stable && this.baselineHrvRmssd !== null && this.baselineHrvRmssd > 0) {
       const dropPct = ((this.baselineHrvRmssd - reading.hrv.rmssd) / this.baselineHrvRmssd) * 100
-      if (dropPct > 10) score -= Math.min(22, (dropPct - 10) * 0.9)
+      if (dropPct > 8) score -= Math.min(22, (dropPct - 8) * 0.95)
       else if (dropPct < -5) score += Math.min(8, Math.abs(dropPct) * 0.5)
       contributors += 1
     }
 
     if (blinkRatePerMin !== null && elapsedMin >= 0.5) {
-      // Sustained very low blink rate (< 8/min) commonly accompanies intense screen staring.
-      if (blinkRatePerMin < 8) score -= (8 - blinkRatePerMin) * 2.5
+      // Sustained very low blink rate (< 9/min) commonly accompanies intense screen staring.
+      if (blinkRatePerMin < 9) score -= (9 - blinkRatePerMin) * 2.5
       else if (blinkRatePerMin >= 12 && blinkRatePerMin <= 22) score += 4
       contributors += 1
     }
@@ -265,7 +284,7 @@ export class ComfortAdaptationEngine {
       this.sampleCount += 1
 
       const desiredTier =
-        clamped < 48 ? 'rest-suggested' : clamped < 68 ? 'relaxed' : 'standard'
+        clamped < 54 ? 'rest-suggested' : clamped < 72 ? 'relaxed' : 'standard'
 
       if (desiredTier === this.tier) {
         this._candidateTier = desiredTier
@@ -302,6 +321,18 @@ export class ComfortAdaptationEngine {
     return Math.round(this._indexHistory.reduce((a, b) => a + b, 0) / this._indexHistory.length)
   }
 
+  getBreathingPhase() {
+    if (this.breathingTrace.length < 6) return null
+    const recent = this.breathingTrace.slice(-6)
+    const min = Math.min(...this.breathingTrace.slice(-30))
+    const max = Math.max(...this.breathingTrace.slice(-30))
+    const span = Math.max(0.001, max - min)
+    const delta = recent[recent.length - 1] - recent[0]
+    if (delta > 0.015 * span) return 'Inhaling'
+    if (delta < -0.015 * span) return 'Exhaling'
+    return 'Steady'
+  }
+
   snapshot() {
     return {
       comfortIndex: this.comfortIndex,
@@ -309,6 +340,7 @@ export class ComfortAdaptationEngine {
       tier: COMFORT_TIERS[this.tier] || COMFORT_TIERS.standard,
       tierTransitions: this.tierTransitions,
       sampleCount: this.sampleCount,
+      breathingPhase: this.getBreathingPhase(),
       latest: this.latest,
       waveforms: {
         breathing: this.breathingTrace.slice(-90),

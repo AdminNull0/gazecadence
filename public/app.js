@@ -197,7 +197,8 @@ function applyLiveState(s) {
   document.body.dataset.tier = tierId
 
   const tierPill = el('tier-pill')
-  tierPill.textContent = s.tier?.label || 'Standard Reading'
+  const lineHeightStr = s.tier?.lineHeight ? ` · ${s.tier.lineHeight.toFixed(2)}×` : ''
+  tierPill.textContent = `${s.tier?.label || 'Standard Reading'}${lineHeightStr}`
   tierPill.className = 'tier-pill ' + (
     tierId === 'rest-suggested' ? 'tier-rest' : tierId === 'relaxed' ? 'tier-relaxed' : 'tier-standard'
   )
@@ -223,8 +224,15 @@ function applyLiveState(s) {
   hfBtn.setAttribute('aria-pressed', String(Boolean(s.handsFreeEnabled)))
   hfBtn.textContent = s.handsFreeEnabled ? 'Hands-Free: ON' : 'Hands-Free: OFF'
 
-  if (!el('blink-ring').classList.contains('blink-flash')) {
-    el('blink-ring').textContent = s.handsFreeEnabled ? 'Double-Blink: Ready' : 'Double-Blink: Paused'
+  const blinkRing = el('blink-ring')
+  if (!blinkRing.classList.contains('blink-flash')) {
+    if (s.awaitingSecondBlink && s.handsFreeEnabled) {
+      blinkRing.textContent = 'Blink 1/2 — blink again'
+      blinkRing.classList.add('blink-arming')
+    } else {
+      blinkRing.classList.remove('blink-arming')
+      blinkRing.textContent = s.handsFreeEnabled ? 'Double-Blink: Ready' : 'Double-Blink: Paused'
+    }
   }
 
   // Comfort index
@@ -253,7 +261,9 @@ function applyLiveState(s) {
   el('kpi-blink').textContent = lat.blinkRatePerMin != null ? `${lat.blinkRatePerMin}/min` : `${s.totalBlinks || 0}`
   el('stab-blink').textContent = `${s.totalDoubleBlinks || 0} page turns`
 
-  el('expr-label').textContent = lat.topExpression?.label ? `${lat.topExpression.label}` : '—'
+  const phaseArrow = s.breathingPhase === 'Inhaling' ? 'Inhaling ↑' : s.breathingPhase === 'Exhaling' ? 'Exhaling ↓' : s.breathingPhase || ''
+  const exprText = lat.topExpression?.label || ''
+  el('expr-label').textContent = phaseArrow && exprText ? `${phaseArrow} · ${exprText}` : (phaseArrow || exprText || '—')
   el('talk-label').textContent = lat.talking?.detected ? 'talking' : 'silent'
 
   updateSparkline('wave-breath', s.waveforms?.breathing || [])
